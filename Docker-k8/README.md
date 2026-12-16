@@ -1,0 +1,155 @@
+# Todo App — React + Node.js + Neon Postgres (TypeScript)
+
+```
+backend/    Express 5 REST API in TypeScript (pg, zod, helmet, redis), SQL migrations, tests
+frontend/   React 19 + Vite SPA in TypeScript, served by nginx in production
+k8s/        Kubernetes manifests (Kustomize)
+docker-compose.yml
+```
+
+Requires **Node 20.6+** (`nvm use 22`).
+
+## 1. Database (Neon)
+
+1. Create a project at <https://console.neon.tech>.
+2. Copy the **pooled** connection string (host contains `-pooler`).
+3. `cp backend/.env.example backend/.env` and set `DATABASE_URL`.
+4. Run migrations:
+
+```bash
+cd backend
+npm install
+npm run migrate
+```
+
+## 2. Run locally
+
+```bash
+# terminal 1
+cd backend && npm run dev        # http://localhost:4000
+
+# terminal 2
+cd frontend && npm install && npm run dev   # http://localhost:5173 (proxies /api)
+```
+
+## 3. Run with Docker
+
+```bash
+docker compose up --build        # http://localhost:8080
+```
+
+Requires Docker Desktop and `backend/.env` (with `DATABASE_URL`).
+
+Startup order: `migrate` applies pending migrations and exits → `backend` starts and
+must pass `/readyz` (DB reachable) → `frontend` (nginx) starts on port 8080.
+nginx serves the SPA and proxies `/api` to the backend, so no CORS config is needed.
+
+Useful commands:
+
+```bash
+docker compose logs -f backend   # follow API logs
+docker compose down              # stop everything
+```
+
+## 4. Run on Kubernetes
+
+Manifests live in `k8s/` and are applied with Kustomize (built into `kubectl`).
+
+```
+namespace "todo"
+├─ backend   Deployment (2 replicas) + Service + PDB
+│            initContainer runs migrations; probes: /healthz (liveness), /readyz (readiness)
+├─ frontend  Deployment (2 replicas, nginx) + Service + PDB
+├─ Ingress   todo.local → frontend (nginx proxies /api → backend)
+└─ Secret    todo-db (DATABASE_URL), generated from k8s/secrets.env
+```
+
+**Local cluster (Docker Desktop Kubernetes):**
+
+```bash
+# 1. Build images (Docker Desktop's cluster sees local images)
+docker build -t todo-backend:1.0.0 ./backend
+docker build -t todo-frontend:1.0.0 ./frontend
+
+# 2. Secret (gitignored)
+cp k8s/secrets.env.example k8s/secrets.env   # then set DATABASE_URL
+
+# 3. Ingress controller (once per cluster)
+kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/cloud/deploy.yaml
+
+# 4. Deploy
+kubectl apply -k k8s
+kubectl -n todo rollout status deploy/backend
+```
+
+Add `127.0.0.1 todo.local` to your hosts file (`C:\Windows\System32\drivers\etc\hosts`) and open
+<http://todo.local>. Without an Ingress controller: `kubectl -n todo port-forward svc/frontend 8080:80`.
+
+For **minikube** run `minikube image load todo-backend:1.0.0 todo-frontend:1.0.0` after building;
+for **kind** use `kind load docker-image ...`.
+
+**Real cluster:** push the images to a registry, point the `images:` block in
+`k8s/kustomization.yaml` at them (`kustomize edit set image ...`), and enable the TLS block in
+`k8s/ingress.yaml`.
+
+Useful commands:
+
+```bash
+kubectl -n todo get pods
+kubectl -n todo logs deploy/backend -c migrate   # migration output
+kubectl -n todo logs -f deploy/backend
+kubectl delete -k k8s                            # remove everything
+```
+
+## Redis caching
+
+`GET /api/todos` uses cache-aside through Redis ([cachedTodoRepository.ts](backend/src/cachedTodoRepository.ts)):
+
+- Cache hit → served from Redis; miss → read from Postgres and cached for `CACHE_TTL_SECONDS` (default 60).
+- Create / update / delete invalidate the cached list.
+- Fail-open: if Redis is down the API logs a warning and reads Postgres directly.
+- Every list response carries `X-Cache: HIT | MISS | BYPASS` (see browser dev tools → Network).
+- Caching is off when `REDIS_URL` is unset (the default for `npm run dev`).
+
+Docker Compose and Kubernetes both run Redis (`redis:8-alpine`, no persistence, 64 MB LRU) and set
+`REDIS_URL=redis://redis:6379`. Watch it work:
+
+```bash
+docker compose exec redis redis-cli monitor           # Docker
+kubectl -n todo exec deploy/redis -- redis-cli monitor  # Kubernetes
+```
+
+## API
+
+| Method | Path              | Body                                 |
+| ------ | ----------------- | ------------------------------------ |
+| GET    | `/api/todos`      | –                                    |
+| POST   | `/api/todos`      | `{ "title": "..." }`                 |
+| PATCH  | `/api/todos/:id`  | `{ "title"?: "...", "completed"?: bool }` |
+| DELETE | `/api/todos/:id`  | –                                    |
+| GET    | `/healthz`        | liveness                             |
+| GET    | `/readyz`         | readiness (checks DB)                |
+
+## Scripts
+
+| Where     | Command             | What it does                                         |
+| --------- | ------------------- | ---------------------------------------------------- |
+| backend   | `npm run dev`       | Run `src/server.ts` with `tsx`, restart on change    |
+| backend   | `npm test`          | Run tests (`node:test` + `tsx`, no DB needed)        |
+| backend   | `npm run typecheck` | Type-check `src` and `test`                          |
+| backend   | `npm run build`     | Compile to `dist/` (what Docker/K8s run)             |
+| backend   | `npm run migrate`   | Apply migrations using `.env`                        |
+| frontend  | `npm run dev`       | Vite dev server                                      |
+| frontend  | `npm run build`     | Type-check, then bundle to `dist/`                   |
+
+Shared contract: `Todo` and `TodoRepository` live in [backend/src/types.ts](backend/src/types.ts);
+request types are inferred from the zod schemas in [backend/src/schemas.ts](backend/src/schemas.ts).
+The frontend mirrors `Todo` in [frontend/src/types.ts](frontend/src/types.ts).
+
+## Production notes
+
+- Input validated with zod; all SQL parameterized; body size capped at 10 kB.
+- `helmet` security headers; CORS limited to `CORS_ORIGIN`.
+- Graceful shutdown on `SIGTERM` (drains HTTP, closes the DB pool).
+- Containers run as non-root; health check built into the backend image.
+- Migrations are tracked in `schema_migrations` and guarded by an advisory lock.

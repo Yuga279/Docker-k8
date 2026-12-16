@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+data:
+  NODE_ENV: production
+  PORT: "4000"
+  # Browser calls go through the same origin (Ingress), so this only matters
+  # if the API is ever called cross-origin.
+  CORS_ORIGIN: http://todo.local
+  REDIS_URL: redis://redis:6379
+  CACHE_TTL_SECONDS: "60"

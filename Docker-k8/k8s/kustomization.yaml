@@ -1,0 +1,34 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: todo
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - redis.yaml
+  - backend.yaml
+  - frontend.yaml
+  - ingress.yaml
+
+# Builds the "todo-db" Secret from k8s/secrets.env (gitignored).
+# Create it from secrets.env.example first. The name gets a content hash,
+# so changing the secret rolls the backend pods automatically.
+secretGenerator:
+  - name: todo-db
+    envs:
+      - secrets.env
+
+# Point these at your registry for a real cluster, e.g.
+#   kustomize edit set image todo-backend=ghcr.io/you/todo-backend:1.0.0
+images:
+  - name: todo-backend
+    newName: todo-backend
+    newTag: "1.0.0"
+  - name: todo-frontend
+    newName: todo-frontend
+    newTag: "1.0.0"
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: todo
