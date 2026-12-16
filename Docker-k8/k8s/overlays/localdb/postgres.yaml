@@ -1,0 +1,88 @@
+# Single-instance Postgres for local/dev clusters. Data lives on a PersistentVolume
+# (survives pod restarts; removed with `kubectl delete pvc -n todo -l app=postgres`).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels: { app: postgres }
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70 # "postgres" user in the postgres:alpine image
+        runAsGroup: 70
+        fsGroup: 70 # makes the volume writable for that user
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: postgres:18-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: todo
+            - name: POSTGRES_DB
+              value: todo
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: todo-db, key: POSTGRES_PASSWORD }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          startupProbe:
+            exec: { command: ["pg_isready", "-U", "todo", "-d", "todo"] }
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "todo", "-d", "todo"] }
+            periodSeconds: 10
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "todo", "-d", "todo"] }
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql # postgres 18 keeps PGDATA under here
+            - name: run # unix socket dir
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels: { app: postgres }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Headless service: stable DNS name "postgres" for the StatefulSet pod.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels: { app: postgres }
+spec:
+  clusterIP: None
+  selector: { app: postgres }
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

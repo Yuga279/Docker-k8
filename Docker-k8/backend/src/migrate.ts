@@ -17,7 +17,26 @@ if (!databaseUrl) {
 }
 
 const pool = createPool(databaseUrl);
-const client = await pool.connect();
+
+// The database may still be starting (a fresh Postgres pod, or Neon waking from
+// suspend), so retry the first connection for up to ~60s before giving up.
+async function connectWithRetry(attempts = 12, delayMs = 5_000) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await pool.connect();
+    } catch (err) {
+      if (attempt >= attempts) throw err;
+      console.log(`Database not reachable (${(err as Error).message}); retry ${attempt}/${attempts - 1} in ${delayMs / 1000}s`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
+const client = await connectWithRetry().catch(async (err: Error) => {
+  console.error(`Could not connect to the database: ${err.message}`);
+  await pool.end();
+  process.exit(1);
+});
 
 try {
   await client.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);

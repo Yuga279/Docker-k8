@@ -1,0 +1,22 @@
+# Overlay: the base app (../../base) plus an in-cluster Postgres instead of Neon.
+#
+#   kubectl apply -k k8s/overlays/localdb
+#
+# Needs k8s/base/secrets.env (base: REDIS_PASSWORD; its DATABASE_URL is overridden here)
+# and k8s/overlays/localdb/localdb.env (copy localdb.env.example).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: todo
+
+resources:
+  - ../../base
+  - postgres.yaml
+
+# Merge into the base "todo-db" Secret: adds POSTGRES_PASSWORD and replaces
+# DATABASE_URL so the backend (and its migrate initContainer) use in-cluster Postgres.
+secretGenerator:
+  - name: todo-db
+    behavior: merge
+    envs:
+      - localdb.env

@@ -11,7 +11,7 @@ resources:
   - frontend.yaml
   - ingress.yaml
 
-# Builds the "todo-db" Secret from k8s/secrets.env (gitignored).
+# Builds the "todo-db" Secret from k8s/base/secrets.env (gitignored).
 # Create it from secrets.env.example first. The name gets a content hash,
 # so changing the secret rolls the backend pods automatically.
 secretGenerator:

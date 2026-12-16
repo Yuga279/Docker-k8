@@ -81,33 +81,54 @@ Back to Neon: run plain `docker compose up -d` / `npm run dev` again; nothing el
 
 ## 4. Run on Kubernetes
 
-Manifests live in `k8s/` and are applied with Kustomize (built into `kubectl`).
+Manifests are applied with Kustomize (built into `kubectl`):
+
+```
+k8s/base/               the app, using Neon            → kubectl apply -k k8s/base
+k8s/overlays/localdb/   base + in-cluster Postgres     → kubectl apply -k k8s/overlays/localdb
+```
 
 ```
 namespace "todo"
 ├─ backend   Deployment (2 replicas) + Service + PDB
-│            initContainer runs migrations; probes: /healthz (liveness), /readyz (readiness)
+│            initContainer runs migrations (retries ~60s while the DB starts);
+│            probes: /healthz (liveness), /readyz (readiness)
 ├─ frontend  Deployment (2 replicas, nginx) + Service + PDB
+├─ redis     Deployment + Service, password-protected (requirepass)
+├─ postgres  StatefulSet + 1Gi PVC + headless Service      (localdb overlay only)
 ├─ Ingress   todo.local → frontend (nginx proxies /api → backend)
-└─ Secret    todo-db (DATABASE_URL), generated from k8s/secrets.env
+└─ Secret    todo-db: DATABASE_URL, REDIS_PASSWORD (+ POSTGRES_PASSWORD in localdb)
 ```
 
 **Local cluster (Docker Desktop Kubernetes):**
 
 ```bash
 # 1. Build images (Docker Desktop's cluster sees local images)
-docker build -t todo-backend:1.0.0 ./backend
-docker build -t todo-frontend:1.0.0 ./frontend
+docker compose build backend frontend          # tags todo-backend/todo-frontend:1.0.0
 
-# 2. Secret (gitignored)
-cp k8s/secrets.env.example k8s/secrets.env   # then set DATABASE_URL
+# 2. Secrets (gitignored)
+cp k8s/base/secrets.env.example k8s/base/secrets.env              # DATABASE_URL + REDIS_PASSWORD
+cp k8s/overlays/localdb/localdb.env.example k8s/overlays/localdb/localdb.env   # localdb only
 
-# 3. Ingress controller (once per cluster)
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/cloud/deploy.yaml
-
-# 4. Deploy
-kubectl apply -k k8s
+# 3. Deploy ONE of:
+kubectl apply -k k8s/base                      # app on Neon
+kubectl apply -k k8s/overlays/localdb          # app on in-cluster Postgres
 kubectl -n todo rollout status deploy/backend
+
+# 4. Open it
+kubectl -n todo port-forward svc/frontend 8090:80   # → http://localhost:8090
+```
+
+For `http://todo.local` instead, install an Ingress controller once
+(`kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/main/deploy/static/provider/cloud/deploy.yaml`)
+and add `127.0.0.1 todo.local` to `C:\Windows\System32\drivers\etc\hosts`.
+
+**Reach Redis / Postgres from your machine** (the cluster equivalent of the ports Compose publishes):
+
+```bash
+kubectl -n todo port-forward svc/redis 6380:6379        # redis-cli -p 6380, user "default" + REDIS_PASSWORD
+kubectl -n todo port-forward svc/postgres 5433:5432     # localdb: psql -h localhost -p 5433 -U todo todo
+kubectl -n todo exec postgres-0 -- psql -U todo -d todo # or open psql inside the pod
 ```
 
 Add `127.0.0.1 todo.local` to your hosts file (`C:\Windows\System32\drivers\etc\hosts`) and open
@@ -117,8 +138,9 @@ For **minikube** run `minikube image load todo-backend:1.0.0 todo-frontend:1.0.0
 for **kind** use `kind load docker-image ...`.
 
 **Real cluster:** push the images to a registry, point the `images:` block in
-`k8s/kustomization.yaml` at them (`kustomize edit set image ...`), and enable the TLS block in
-`k8s/ingress.yaml`.
+`k8s/base/kustomization.yaml` at them (`kustomize edit set image ...`), and enable the TLS block in
+`k8s/base/ingress.yaml`. For production data prefer Neon (or another managed Postgres) over the
+single-replica `localdb` StatefulSet, which has no backups or failover.
 
 Useful commands:
 
@@ -126,7 +148,8 @@ Useful commands:
 kubectl -n todo get pods
 kubectl -n todo logs deploy/backend -c migrate   # migration output
 kubectl -n todo logs -f deploy/backend
-kubectl delete -k k8s                            # remove everything
+kubectl delete -k k8s/overlays/localdb          # remove everything (or -k k8s/base)
+kubectl -n todo delete pvc -l app=postgres       # also delete Postgres data (localdb)
 ```
 
 ## Redis caching
@@ -148,7 +171,7 @@ Docker Compose and Kubernetes both run Redis (`redis:8-alpine`, no persistence, 
 | --------------- | ------------------------------------------- |
 | Docker Compose  | `Docker-k8/.env` (gitignored; copy `.env.example`). Compose refuses to start without it. |
 | `npm run dev:local` | Same `Docker-k8/.env`, loaded automatically |
-| Kubernetes      | `k8s/secrets.env` → `todo-db` Secret        |
+| Kubernetes      | `k8s/base/secrets.env` → `todo-db` Secret   |
 
 Watch it work (redis-cli reads the password from `REDISCLI_AUTH`):
 
