@@ -15,9 +15,11 @@ export interface CacheClient {
  * even when Redis is down.
  */
 // Return type is inferred: node-redis's generic client types don't widen cleanly.
-export function createRedisClient(url: string) {
+// The password is passed separately (not inside the URL) so special characters need no escaping.
+export function createRedisClient(url: string, password?: string) {
   const client = createClient({
     url,
+    ...(password ? { password } : {}),
     disableOfflineQueue: true,
     socket: {
       connectTimeout: 2_000,

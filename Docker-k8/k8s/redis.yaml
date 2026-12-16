@@ -22,7 +22,15 @@ spec:
       containers:
         - name: redis
           image: redis:8-alpine
-          args: ["--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: todo-db, key: REDIS_PASSWORD }
+          # Shell expands the password at start-up; it is not stored in the manifest.
+          command: ["sh", "-c"]
+          args:
+            - exec redis-server --requirepass "$REDIS_PASSWORD" --save '' --appendonly no
+              --maxmemory 64mb --maxmemory-policy allkeys-lru
           ports:
             - name: redis
               containerPort: 6379
@@ -37,7 +45,8 @@ spec:
             tcpSocket: { port: redis }
             periodSeconds: 10
           readinessProbe:
-            exec: { command: ["redis-cli", "ping"] }
+            exec:
+              command: ["sh", "-c", 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping | grep -q PONG']
             periodSeconds: 5
           volumeMounts:
             - name: data

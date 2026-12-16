@@ -1,0 +1,44 @@
+# Override: run against a local Postgres container instead of Neon.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.localdb.yml up --build -d
+#
+# Data lives in the "pgdata" volume and survives restarts
+# (`docker compose ... down -v` deletes it).
+# Postgres is also published on 127.0.0.1:5432 so `npm run dev:local` on the host can use it.
+# The credentials are for this throwaway local database only.
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: todo
+      POSTGRES_PASSWORD: todo
+      POSTGRES_DB: todo
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U todo -d todo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  # `environment` takes precedence over env_file, so this replaces the Neon URL.
+  migrate:
+    environment:
+      DATABASE_URL: postgresql://todo:todo@postgres:5432/todo
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    environment:
+      DATABASE_URL: postgresql://todo:todo@postgres:5432/todo
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

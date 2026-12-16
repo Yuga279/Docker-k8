@@ -14,5 +14,6 @@ export const config = Object.freeze({
   nodeEnv: process.env.NODE_ENV ?? 'development',
   // Optional: caching is disabled when REDIS_URL is not set.
   redisUrl: process.env.REDIS_URL || null,
+  redisPassword: process.env.REDIS_PASSWORD || undefined,
   cacheTtlSeconds: Number(process.env.CACHE_TTL_SECONDS ?? 60),
 });

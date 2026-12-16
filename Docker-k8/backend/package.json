@@ -5,10 +5,13 @@
   "type": "module",
   "main": "dist/server.js",
   "engines": {
-    "node": ">=20.6"
+    "node": ">=22.9"
   },
   "scripts": {
     "dev": "tsx watch --env-file=.env src/server.ts",
+    "dev:local": "tsx watch --env-file=.env.localdb --env-file-if-exists=../.env src/server.ts",
+    "migrate:local": "tsx --env-file=.env.localdb src/migrate.ts",
+    "db:local": "docker compose -f ../docker-compose.yml -f ../docker-compose.localdb.yml up -d postgres",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",

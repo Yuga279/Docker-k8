@@ -1,29 +1,40 @@
 services:
   # Cache only: no persistence, bounded memory, evicts least-recently-used keys.
+  # Password-protected; REDIS_PASSWORD comes from ./.env (gitignored, see .env.example).
   redis:
     image: redis:8-alpine
-    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in Docker-k8/.env (see .env.example)}
+    # $$ = expanded by the container's shell, so the password never appears in compose config output.
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --save '' --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
     restart: unless-stopped
 
   # One-shot job: applies pending SQL migrations to Neon, then exits.
+  # Reuses the backend image (built by the backend service) instead of building it twice.
   migrate:
-    build: ./backend
+    image: todo-backend:1.0.0
+    pull_policy: never
     env_file: ./backend/.env
     command: ["node", "dist/migrate.js"]
     restart: "no"
 
+  # Image names match k8s/kustomization.yaml, so Docker Desktop's Kubernetes can use them as-is.
   backend:
     build: ./backend
+    image: todo-backend:1.0.0
     env_file: ./backend/.env
     environment:
       NODE_ENV: production
       PORT: 4000
       REDIS_URL: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in Docker-k8/.env (see .env.example)}
       CACHE_TTL_SECONDS: 60
     depends_on:
       migrate:
@@ -41,6 +52,7 @@ services:
 
   frontend:
     build: ./frontend
+    image: todo-frontend:1.0.0
     ports:
       - "8080:8080"
     depends_on:

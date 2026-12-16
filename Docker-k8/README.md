@@ -51,6 +51,34 @@ docker compose logs -f backend   # follow API logs
 docker compose down              # stop everything
 ```
 
+## Local Postgres instead of Neon
+
+Neon is the default. To work fully offline, [docker-compose.localdb.yml](docker-compose.localdb.yml)
+adds a `postgres:18-alpine` container (user/password/db `todo`, data in the `pgdata` volume,
+published on `127.0.0.1:5432`) and points the app at it.
+
+**Whole stack in Docker on local Postgres:**
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.localdb.yml up --build -d
+docker compose -f docker-compose.yml -f docker-compose.localdb.yml down      # keep data
+docker compose -f docker-compose.yml -f docker-compose.localdb.yml down -v   # also wipe data
+```
+
+**API on your machine (`npm run dev`) with only Postgres in Docker:**
+
+```bash
+cd backend
+npm run db:local        # start just the Postgres container
+npm run migrate:local   # create tables
+npm run dev:local       # API on :4000 using backend/.env.localdb
+```
+
+Inspect the data: `docker compose -f docker-compose.yml -f docker-compose.localdb.yml exec postgres psql -U todo -d todo`
+(or connect any SQL client to `localhost:5432`, user/password `todo`).
+
+Back to Neon: run plain `docker compose up -d` / `npm run dev` again; nothing else changes.
+
 ## 4. Run on Kubernetes
 
 Manifests live in `k8s/` and are applied with Kustomize (built into `kubectl`).
@@ -112,12 +140,24 @@ kubectl delete -k k8s                            # remove everything
 - Caching is off when `REDIS_URL` is unset (the default for `npm run dev`).
 
 Docker Compose and Kubernetes both run Redis (`redis:8-alpine`, no persistence, 64 MB LRU) and set
-`REDIS_URL=redis://redis:6379`. Watch it work:
+`REDIS_URL=redis://redis:6379`.
+
+**Redis requires a password** (`requirepass`), read from `REDIS_PASSWORD`:
+
+| Where           | Set it in                                   |
+| --------------- | ------------------------------------------- |
+| Docker Compose  | `Docker-k8/.env` (gitignored; copy `.env.example`). Compose refuses to start without it. |
+| `npm run dev:local` | Same `Docker-k8/.env`, loaded automatically |
+| Kubernetes      | `k8s/secrets.env` → `todo-db` Secret        |
+
+Watch it work (redis-cli reads the password from `REDISCLI_AUTH`):
 
 ```bash
-docker compose exec redis redis-cli monitor           # Docker
-kubectl -n todo exec deploy/redis -- redis-cli monitor  # Kubernetes
+docker compose exec redis sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli monitor'          # Docker
+kubectl -n todo exec deploy/redis -- sh -c 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli monitor'  # Kubernetes
 ```
+
+To change the password: edit `.env`, then `docker compose up -d` (recreates Redis and the backend).
 
 ## API
 

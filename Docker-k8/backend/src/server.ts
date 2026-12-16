@@ -7,7 +7,7 @@ import { createApp } from './app.js';
 import type { TodoRepository } from './types.js';
 
 const pool = createPool(config.databaseUrl);
-const redis = config.redisUrl ? createRedisClient(config.redisUrl) : null;
+const redis = config.redisUrl ? createRedisClient(config.redisUrl, config.redisPassword) : null;
 
 let todos: TodoRepository = createTodoRepository(pool);
 if (redis) {
