@@ -8,6 +8,7 @@ resources:
   - configmap.yaml
   - redis.yaml
   - backend.yaml
+  - backend-hpa.yaml # needs metrics-server in the cluster
   - frontend.yaml
   - ingress.yaml
 

@@ -1,0 +1,11 @@
+{
+  "name": "todo-loadtest",
+  "private": true,
+  "description": "k6 load test for the todo API. Only @types/k6 is installed, for editor type-checking; k6 itself runs the .ts file.",
+  "scripts": {
+    "loadtest": "k6 run loadtest.ts"
+  },
+  "devDependencies": {
+    "@types/k6": "^1.7.0"
+  }
+}

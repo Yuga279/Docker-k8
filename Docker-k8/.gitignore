@@ -5,3 +5,6 @@ dist/
 *.log
 k8s/base/secrets.env
 k8s/overlays/localdb/localdb.env
+
+# k6 results written by: k6 run --summary-export
+k8s/Test/summary.json

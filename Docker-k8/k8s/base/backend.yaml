@@ -4,7 +4,8 @@ metadata:
   name: backend
   labels: { app: backend }
 spec:
-  replicas: 2
+  # No "replicas": backend-hpa.yaml owns the pod count (3-10). Setting it here
+  # would reset the count on every `kubectl apply` and fight the autoscaler.
   revisionHistoryLimit: 3
   selector:
     matchLabels: { app: backend }
@@ -34,7 +35,7 @@ spec:
             capabilities: { drop: ["ALL"] }
           resources:
             requests: { cpu: 50m, memory: 64Mi }
-            limits: { memory: 128Mi }
+            limits: {cpu: 500m, memory: 128Mi }
       containers:
         - name: backend
           image: todo-backend
@@ -47,7 +48,7 @@ spec:
           securityContext: *restricted
           resources:
             requests: { cpu: 100m, memory: 128Mi }
-            limits: { memory: 256Mi }
+            limits: { cpu: 500m, memory: 256Mi }
           startupProbe:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 2
